@@ -184,18 +184,77 @@ class File extends Base
         self::$requestCookie = $cookie;
     }
 
+    /**
+     * Secondi dopo i quali un residuo in cache/tmp (di una richiesta interrotta) viene considerato abbandonato.
+     */
+    const STALE_TEMP_SECONDS = 3600;
+
+    /**
+     * @var string|null identificativo della cartella temporanea di questa richiesta/processo
+     */
+    private static $requestTempId;
+
     public static function clean()
     {
-        eZDir::recursiveDelete(self::tempDir());
+        // Cancella solo la cartella temporanea di questa richiesta: prima si svuotava tutta cache/tmp
+        // e, con richieste concorrenti, si perdevano i file caricati ma non ancora salvati dalle altre.
+        if (self::$requestTempId !== null) {
+            eZDir::recursiveDelete(self::requestTempDir());
+            self::$requestTempId = null;
+        }
+        self::removeStaleTemporaryEntries();
     }
 
     protected static function tempDir()
     {
         //return sys_get_temp_dir()  . eZSys::fileSeparator();
-        $path = eZDir::path([eZSys::cacheDirectory(), 'tmp'], true);
-        eZDir::mkdir($path);
+        return self::requestTempDir();
+    }
+
+    /**
+     * Cartella temporanea della richiesta corrente (cache/tmp/<id>/), con barra finale.
+     * Condivisa da File, Image e Relations dentro la stessa richiesta, ma non tra richieste diverse.
+     *
+     * @return string
+     */
+    public static function requestTempDir()
+    {
+        if (self::$requestTempId === null) {
+            self::$requestTempId = bin2hex(random_bytes(8));
+        }
+        $path = eZDir::path([eZSys::cacheDirectory(), 'tmp', self::$requestTempId], true);
+        eZDir::mkdir($path, false, true);
 
         return $path;
+    }
+
+    /**
+     * Rimuove da cache/tmp le voci non toccate da oltre un'ora: residui di richieste terminate in errore
+     * (e file sciolti lasciati dalle versioni precedenti). Non lancia mai eccezioni.
+     */
+    private static function removeStaleTemporaryEntries()
+    {
+        $root = eZDir::path([eZSys::cacheDirectory(), 'tmp'], true);
+        $entries = @scandir($root);
+        if (!is_array($entries)) {
+            return;
+        }
+        $limit = time() - self::STALE_TEMP_SECONDS;
+        foreach ($entries as $entry) {
+            if ($entry === '.' || $entry === '..') {
+                continue;
+            }
+            $entryPath = $root . $entry;
+            $mtime = @filemtime($entryPath);
+            if ($mtime === false || $mtime > $limit) {
+                continue;
+            }
+            if (is_dir($entryPath) && !is_link($entryPath)) {
+                eZDir::recursiveDelete($entryPath);
+            } else {
+                @unlink($entryPath);
+            }
+        }
     }
 
     public function toCSVString($content, $params = null)

@@ -190,10 +190,8 @@ class Relations extends Base
     protected static function tempDir()
     {
         //return sys_get_temp_dir()  . eZSys::fileSeparator();
-        $path = eZDir::path(array(eZSys::cacheDirectory(), 'tmp'), true);
-        eZDir::mkdir($path);
-
-        return $path;
+        // stessa cartella per-richiesta di File: la ripulisce File::clean() a fine pubblicazione
+        return File::requestTempDir();
     }
 
 
